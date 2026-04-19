@@ -8,7 +8,7 @@ DESTDIR		:= ./build
 
 elf := $(DESTDIR)/utunnel
 test_elf := $(DESTDIR)/test-aes-gcm
-src	:= main.c aes-gcm.c tun.c
+src	:= main.c aes-gcm.c tun.c ip_parse.c
 
 #.SILENT:
 .PHONY: clean test
@@ -17,6 +17,12 @@ all: $(elf)
 
 test: $(test_elf)
 	$(test_elf)
+
+test_ip: $(DESTDIR)/test-ip
+	$(DESTDIR)/test-ip
+
+$(DESTDIR)/test-ip: test-ip-parse.c ip_parse.c
+	$(CC) $(CFLAGS) test-ip-parse.c ip_parse.c -o $(DESTDIR)/test-ip
 
 test_tun: $(DESTDIR)/test-tun
 	$(DESTDIR)/test-tun
