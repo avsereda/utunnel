@@ -211,4 +211,19 @@ int aes_gcm_get_tag(aes_gcm_context_t *ctx, unsigned char *tag, size_t *tag_len)
  */
 void aes_gcm_cleanup(aes_gcm_context_t *ctx);
 
+#define AES_GCM_IV_LEN 12
+#define AES_GCM_TAG_LEN 16
+
+int aes_gcm_encrypt_packet(
+    aes_gcm_context_t *ctx,
+    const uint8_t *plaintext, size_t plaintext_len,
+    uint8_t *output, size_t *output_len
+);
+
+int aes_gcm_decrypt_packet(
+    aes_gcm_context_t *ctx,
+    const uint8_t *input, size_t input_len,
+    uint8_t *plaintext, size_t *plaintext_len
+);
+
 #endif

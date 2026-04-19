@@ -2,139 +2,305 @@
 #include "threading.h"
 #include "tun.h"
 #include "aes-gcm.h"
+#include "udp.h"
 #include <stdlib.h>
 #include <string.h>
 #include <signal.h>
+#include <errno.h>
 
 static volatile sig_atomic_t running = 1;
 
-static void signal_handler(int sig)
-{
+static void signal_handler(int sig) {
     (void)sig;
     running = 0;
 }
 
-static void print_usage(const char *prog)
-{
-    fprintf(stderr, "Usage: %s [options]\n", prog);
+static void print_usage(const char *prog) {
+    fprintf(stderr, "Usage: %s [mode] [options]\n", prog);
+    fprintf(stderr, "Modes:\n");
+    fprintf(stderr, "  --server --local-ip IP --local-port PORT\n");
+    fprintf(stderr, "  --client --remote-ip IP --remote-port PORT\n");
     fprintf(stderr, "Options:\n");
     fprintf(stderr, "  --batch-size N    Set batch size (default: %d)\n", DEFAULT_BATCH_SIZE);
-    fprintf(stderr, "  --tun-name NAME  TUN device name (default: auto)\n");
-    fprintf(stderr, "  --help          Show this help\n");
+    fprintf(stderr, "  --tun-name NAME   TUN device name (default: auto)\n");
+    fprintf(stderr, "  --key HEXKEY      32-byte encryption key as hex string\n");
+    fprintf(stderr, "  --help           Show this help\n");
 }
 
-int main(int argc, char **argv)
-{
-    io_config_t config;
-    tun_device_t tun_dev;
-    aes_gcm_context_t crypto_ctx;
-    spsc_queue_t rx_queue, tx_queue;
-    io_thread_ctx_t rx_ctx, tx_ctx;
-    int ret = 0;
+static int parse_hex_key(const char *hex, uint8_t *key, size_t key_len) {
+    size_t hex_len = strlen(hex);
+    if (hex_len != key_len * 2) {
+        LOG_ERROR("Key must be %zu hex characters, got %zu", key_len * 2, hex_len);
+        return -1;
+    }
 
-    size_t batch_size = DEFAULT_BATCH_SIZE;
-    const char *tun_name = NULL;
+    for (size_t i = 0; i < key_len; i++) {
+        unsigned int byte;
+        if (sscanf(hex + i * 2, "%2x", &byte) != 1) {
+            LOG_ERROR("Invalid hex at position %zu", i * 2);
+            return -1;
+        }
+        key[i] = (uint8_t)byte;
+    }
+
+    return 0;
+}
+
+typedef enum {
+    MODE_NONE,
+    MODE_SERVER,
+    MODE_CLIENT
+} app_mode_t;
+
+typedef struct {
+    app_mode_t mode;
+    char local_ip[64];
+    uint16_t local_port;
+    char remote_ip[64];
+    uint16_t remote_port;
+    size_t batch_size;
+    char tun_name[64];
+    uint8_t key[32];
+    bool key_set;
+} app_config_t;
+
+static int parse_args(int argc, char **argv, app_config_t *cfg) {
+    memset(cfg, 0, sizeof(*cfg));
+    cfg->batch_size = DEFAULT_BATCH_SIZE;
+    cfg->mode = MODE_NONE;
 
     for (int i = 1; i < argc; i++) {
-        if (strcmp(argv[i], "--batch-size") == 0 && i + 1 < argc) {
-            batch_size = (size_t)atoi(argv[++i]);
+        if (strcmp(argv[i], "--server") == 0) {
+            cfg->mode = MODE_SERVER;
+        } else if (strcmp(argv[i], "--client") == 0) {
+            cfg->mode = MODE_CLIENT;
+        } else if (strcmp(argv[i], "--local-ip") == 0 && i + 1 < argc) {
+            strncpy(cfg->local_ip, argv[++i], sizeof(cfg->local_ip) - 1);
+        } else if (strcmp(argv[i], "--local-port") == 0 && i + 1 < argc) {
+            cfg->local_port = (uint16_t)atoi(argv[++i]);
+        } else if (strcmp(argv[i], "--remote-ip") == 0 && i + 1 < argc) {
+            strncpy(cfg->remote_ip, argv[++i], sizeof(cfg->remote_ip) - 1);
+        } else if (strcmp(argv[i], "--remote-port") == 0 && i + 1 < argc) {
+            cfg->remote_port = (uint16_t)atoi(argv[++i]);
+        } else if (strcmp(argv[i], "--batch-size") == 0 && i + 1 < argc) {
+            cfg->batch_size = (size_t)atoi(argv[++i]);
         } else if (strcmp(argv[i], "--tun-name") == 0 && i + 1 < argc) {
-            tun_name = argv[++i];
+            strncpy(cfg->tun_name, argv[++i], sizeof(cfg->tun_name) - 1);
+        } else if (strcmp(argv[i], "--key") == 0 && i + 1 < argc) {
+            if (parse_hex_key(argv[++i], cfg->key, 32) != 0) {
+                return -1;
+            }
+            cfg->key_set = true;
         } else if (strcmp(argv[i], "--help") == 0) {
             print_usage(argv[0]);
-            return 0;
+            exit(0);
         } else {
             fprintf(stderr, "Unknown option: %s\n", argv[i]);
             print_usage(argv[0]);
-            return 1;
+            return -1;
         }
     }
 
-    signal(SIGINT, signal_handler);
-    signal(SIGTERM, signal_handler);
+    return 0;
+}
 
-    LOG_INFO("Starting utunnel with batch_size=%zu", batch_size);
+static int run_server(app_config_t *cfg) {
+    tun_device_t tun_dev;
+    aes_gcm_context_t crypto_ctx;
+    udp_socket_t udp_sock;
+    io_config_t io_config;
+    packet_t packets[DEFAULT_BATCH_SIZE];
+    int ret = 0;
 
-    io_config_init(&config, batch_size);
+    LOG_INFO("Starting UDP server mode");
+
+    if (!cfg->key_set) {
+        LOG_ERROR("Encryption key required (--key)");
+        return -1;
+    }
+
+    if (cfg->local_port == 0) {
+        LOG_ERROR("Local port required (--local-port)");
+        return -1;
+    }
 
     memset(&tun_dev, 0, sizeof(tun_dev));
     tun_dev.fd = -1;
 
-    if (tun_create(&tun_dev, tun_name) != 0) {
+    if (tun_create(&tun_dev, cfg->tun_name[0] ? cfg->tun_name : NULL) != 0) {
         LOG_ERROR("Failed to create TUN device");
-        return 1;
+        return -1;
     }
 
     LOG_INFO("TUN device created: %s", tun_dev.name);
 
     if (aes_gcm_init(&crypto_ctx, 1) != 1) {
         LOG_ERROR("Failed to initialize crypto");
-        ret = 1;
+        ret = -1;
         goto cleanup_tun;
     }
 
-    spsc_queue_init(&rx_queue);
-    spsc_queue_init(&tx_queue);
-
-    io_thread_ctx_init(&rx_ctx, &rx_queue, &tun_dev, &crypto_ctx, &config);
-    io_thread_ctx_init(&tx_ctx, &tx_queue, &tun_dev, &crypto_ctx, &config);
-
-    if (io_threads_start(&rx_ctx, &tx_ctx) != 0) {
-        LOG_ERROR("Failed to start IO threads");
-        ret = 1;
-        goto cleanup_threads;
+    if (aes_gcm_set_key(&crypto_ctx, cfg->key, 32) != 1) {
+        LOG_ERROR("Failed to set encryption key");
+        ret = -1;
+        goto cleanup_crypto;
     }
+
+    if (udp_server_init(&udp_sock, cfg->local_ip[0] ? cfg->local_ip : NULL, cfg->local_port) != 0) {
+        LOG_ERROR("Failed to initialize UDP server");
+        ret = -1;
+        goto cleanup_crypto;
+    }
+
+    LOG_INFO("UDP server listening on %s:%d",
+             cfg->local_ip[0] ? cfg->local_ip : "0.0.0.0", cfg->local_port);
 
     while (running) {
-        sleep(1);
+        int count = udp_server_recv_batch(&udp_sock, packets, cfg->batch_size, &crypto_ctx);
+
+        if (count < 0) {
+            LOG_ERROR("UDP recv error");
+            break;
+        }
+
+        for (int i = 0; i < count; i++) {
+            packet_t *pkt = &packets[i];
+            if (pkt->len > 0) {
+                ssize_t written = tun_write(&tun_dev, pkt->data, pkt->len);
+                if (written <= 0) {
+                    LOG_WARN("Failed to write to TUN");
+                }
+            }
+        }
+
+        if (count == 0) {
+            usleep(10000);
+        }
     }
 
-    LOG_INFO("Shutting down...");
+    LOG_INFO("Shutting down server...");
+    udp_server_close(&udp_sock);
 
-cleanup_threads:
-    io_threads_stop(&rx_ctx, &tx_ctx);
-    io_thread_ctx_free(&rx_ctx);
-    io_thread_ctx_free(&tx_ctx);
-    spsc_queue_free(&rx_queue);
-    spsc_queue_free(&tx_queue);
-
+cleanup_crypto:
     aes_gcm_cleanup(&crypto_ctx);
 
 cleanup_tun:
     tun_close(&tun_dev);
-    io_config_free(&config);
 
-    LOG_INFO("utunnel stopped");
+    LOG_INFO("Server stopped");
     return ret;
 }
 
-// struct ippacket { /* Specify alignment with 1 byte size */
-// #pragma pack(1)
-//     // Add fields here as needed...
-// };
-// {
-//     uint8_t version;   // IP protocol version (4 or 6)
-//     uint16_t ihl;      // Internet Header Length (in 32-bit words)
-//     uint8_t tos;       // Type of Service
-//     uint16_t tot_len;  // Total length of the packet (in bytes)
-//     uint16_t id;       // Identification field (a unique number)
-//     uint16_t frag_off; // Fragment offset and flags
-//     uint8_t ttl;       // Time to live
-//     uint8_t proto;     // Protocol type (e.g., TCP, UDP, ICMP)
-//     uint16_t chksum;   // Checksum of the packet header
-// };
+static int run_client(app_config_t *cfg) {
+    tun_device_t tun_dev;
+    aes_gcm_context_t crypto_ctx;
+    udp_socket_t udp_sock;
+    packet_t packets[DEFAULT_BATCH_SIZE];
+    int ret = 0;
 
-// static inline void debug_packet(struct ippacket *pkt) {
-//     LOG_INFO("Debugging IP packet: ");
-//     unsigned int offset = 0;
-//     LOG_HEX("version", &pkt->version, sizeof(pkt->version), offset);
-//     LOG_HEX("ihl", &pkt->ihl, sizeof(pkt->ihl), offset += sizeof(pkt->ihl));
-//     LOG_HEX("tos", &pkt->tos, sizeof(pkt->tos), offset += sizeof(pkt->tos));
-//     LOG_HEX("tot_len", &pkt->tot_len, sizeof(pkt->tot_len), offset += sizeof(pkt->tot_len));
-//     LOG_HEX("id", &pkt->id, sizeof(pkt->id), offset += sizeof(pkt->id));
-//     LOG_HEX("frag_off", &pkt->frag_off, sizeof(pkt->frag_off), offset += sizeof(pkt->frag_off));
-//     LOG_HEX("ttl", &pkt->ttl, sizeof(pkt->ttl), offset += sizeof(pkt->ttl));
-//     LOG_HEX("proto", &pkt->proto, sizeof(pkt->proto), offset += sizeof(pkt->proto));
-//     LOG_HEX("chksum", &pkt->chksum, sizeof(pkt->chksum), offset += sizeof(pkt->chksum));
-//     LOG_INFO("\n");
-// }
+    LOG_INFO("Starting UDP client mode");
+
+    if (!cfg->key_set) {
+        LOG_ERROR("Encryption key required (--key)");
+        return -1;
+    }
+
+    if (cfg->remote_ip[0] == 0 || cfg->remote_port == 0) {
+        LOG_ERROR("Remote IP and port required (--remote-ip, --remote-port)");
+        return -1;
+    }
+
+    memset(&tun_dev, 0, sizeof(tun_dev));
+    tun_dev.fd = -1;
+
+    if (tun_create(&tun_dev, cfg->tun_name[0] ? cfg->tun_name : NULL) != 0) {
+        LOG_ERROR("Failed to create TUN device");
+        return -1;
+    }
+
+    LOG_INFO("TUN device created: %s", tun_dev.name);
+
+    if (aes_gcm_init(&crypto_ctx, 1) != 1) {
+        LOG_ERROR("Failed to initialize crypto");
+        ret = -1;
+        goto cleanup_tun;
+    }
+
+    if (aes_gcm_set_key(&crypto_ctx, cfg->key, 32) != 1) {
+        LOG_ERROR("Failed to set encryption key");
+        ret = -1;
+        goto cleanup_crypto;
+    }
+
+    if (udp_client_init(&udp_sock, cfg->remote_ip, cfg->remote_port) != 0) {
+        LOG_ERROR("Failed to initialize UDP client");
+        ret = -1;
+        goto cleanup_crypto;
+    }
+
+    LOG_INFO("UDP client sending to %s:%d", cfg->remote_ip, cfg->remote_port);
+
+    while (running) {
+        int count = 0;
+
+        for (size_t i = 0; i < cfg->batch_size; i++) {
+            ssize_t n = tun_read(&tun_dev, packets[i].data, sizeof(packets[i].data));
+            if (n <= 0) {
+                break;
+            }
+            packets[i].len = (size_t)n;
+            count++;
+        }
+
+        if (count > 0) {
+            int sent = udp_client_send_batch(&udp_sock, packets, count, &crypto_ctx);
+            if (sent < 0) {
+                LOG_ERROR("UDP send error");
+            }
+        } else {
+            usleep(10000);
+        }
+    }
+
+    LOG_INFO("Shutting down client...");
+    udp_client_close(&udp_sock);
+
+cleanup_crypto:
+    aes_gcm_cleanup(&crypto_ctx);
+
+cleanup_tun:
+    tun_close(&tun_dev);
+
+    LOG_INFO("Client stopped");
+    return ret;
+}
+
+int main(int argc, char **argv) {
+    app_config_t config;
+    int ret = 0;
+
+    if (parse_args(argc, argv, &config) != 0) {
+        return 1;
+    }
+
+    if (config.mode == MODE_NONE) {
+        fprintf(stderr, "Error: must specify --server or --client\n\n");
+        print_usage(argv[0]);
+        return 1;
+    }
+
+    signal(SIGINT, signal_handler);
+    signal(SIGTERM, signal_handler);
+
+    LOG_INFO("utunnel starting in %s mode",
+             config.mode == MODE_SERVER ? "server" : "client");
+
+    if (config.mode == MODE_SERVER) {
+        ret = run_server(&config);
+    } else {
+        ret = run_client(&config);
+    }
+
+    LOG_INFO("utunnel exited with code %d", ret);
+    return ret;
+}
