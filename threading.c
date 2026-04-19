@@ -6,6 +6,7 @@
  */
 
 #include "threading.h"
+#include "udp.h"
 #include <string.h>
 
 int io_config_init(io_config_t *cfg, size_t batch_size)
@@ -311,5 +312,153 @@ int io_threads_stop(io_thread_ctx_t *rx_ctx, io_thread_ctx_t *tx_ctx)
     }
 
     LOG_INFO("IO threads stopped");
+    return 0;
+}
+
+static int process_udp_rx_batch(io_thread_ctx_t *ctx) {
+    packet_t packets[DEFAULT_BATCH_SIZE];
+    size_t processed = 0;
+    size_t batch_limit = ctx->config->batch_size;
+
+    if (!ctx->udp_sock || !ctx->tun_dev || !ctx->crypto_ctx) {
+        return -1;
+    }
+
+    int count = udp_server_recv_batch(ctx->udp_sock, packets, batch_limit, ctx->crypto_ctx);
+    if (count <= 0) {
+        return 0;
+    }
+
+    for (int i = 0; i < count; i++) {
+        packet_t *pkt = &packets[i];
+        if (pkt->len > 0) {
+            ssize_t written = tun_write(ctx->tun_dev, pkt->data, pkt->len);
+            if (written <= 0) {
+                LOG_WARN("Failed to write to TUN");
+            }
+        }
+        processed++;
+    }
+
+    return processed;
+}
+
+void *udp_rx_thread_func(void *arg) {
+    io_thread_ctx_t *ctx = (io_thread_ctx_t *)arg;
+    if (!ctx) {
+        LOG_ERROR("UDP RX thread: invalid context");
+        return NULL;
+    }
+
+    LOG_INFO("UDP RX thread started");
+
+    while (!ctx->shutdown) {
+        int count = process_udp_rx_batch(ctx);
+
+        if (count == 0) {
+            usleep(10000);
+        }
+    }
+
+    LOG_INFO("UDP RX thread stopped");
+    ctx->running = false;
+    return NULL;
+}
+
+static int process_udp_tx_batch(io_thread_ctx_t *ctx) {
+    packet_t packets[DEFAULT_BATCH_SIZE];
+    size_t processed = 0;
+    size_t batch_limit = ctx->config->batch_size;
+
+    if (!ctx->udp_sock || !ctx->tun_dev || !ctx->crypto_ctx) {
+        return -1;
+    }
+
+    for (size_t i = 0; i < batch_limit; i++) {
+        ssize_t n = tun_read(ctx->tun_dev, packets[i].data, sizeof(packets[i].data));
+        if (n <= 0) {
+            break;
+        }
+        packets[i].len = (size_t)n;
+        processed++;
+    }
+
+    if (processed > 0) {
+        int sent = udp_client_send_batch(ctx->udp_sock, packets, processed, ctx->crypto_ctx);
+        if (sent <= 0) {
+            LOG_WARN("Failed to send UDP packets");
+        }
+    }
+
+    return processed;
+}
+
+void *udp_tx_thread_func(void *arg) {
+    io_thread_ctx_t *ctx = (io_thread_ctx_t *)arg;
+    if (!ctx) {
+        LOG_ERROR("UDP TX thread: invalid context");
+        return NULL;
+    }
+
+    LOG_INFO("UDP TX thread started");
+
+    while (!ctx->shutdown) {
+        int count = process_udp_tx_batch(ctx);
+
+        if (count == 0) {
+            usleep(10000);
+        }
+    }
+
+    LOG_INFO("UDP TX thread stopped");
+    ctx->running = false;
+    return NULL;
+}
+
+int udp_threads_start(io_thread_ctx_t *rx_ctx, io_thread_ctx_t *tx_ctx) {
+    if (!rx_ctx || !tx_ctx) {
+        return -1;
+    }
+
+    rx_ctx->shutdown = false;
+    tx_ctx->shutdown = false;
+    rx_ctx->running = true;
+    tx_ctx->running = true;
+
+    if (pthread_create(&rx_ctx->thread, NULL, udp_rx_thread_func, rx_ctx) != 0) {
+        LOG_ERROR("Failed to create UDP RX thread");
+        return -1;
+    }
+
+    if (pthread_create(&tx_ctx->thread, NULL, udp_tx_thread_func, tx_ctx) != 0) {
+        LOG_ERROR("Failed to create UDP TX thread");
+        pthread_cancel(rx_ctx->thread);
+        rx_ctx->running = false;
+        return -1;
+    }
+
+    LOG_INFO("UDP threads started");
+    return 0;
+}
+
+int udp_threads_stop(io_thread_ctx_t *rx_ctx, io_thread_ctx_t *tx_ctx) {
+    if (!rx_ctx || !tx_ctx) {
+        return -1;
+    }
+
+    rx_ctx->shutdown = true;
+    tx_ctx->shutdown = true;
+
+    if (rx_ctx->running) {
+        pthread_join(rx_ctx->thread, NULL);
+        rx_ctx->running = false;
+    }
+
+    if (tx_ctx->running) {
+        pthread_join(tx_ctx->thread, NULL);
+        tx_ctx->running = false;
+    }
+
+    LOG_INFO("UDP threads stopped");
     return 0;
 }

@@ -109,10 +109,10 @@ static int run_server(app_config_t *cfg) {
     aes_gcm_context_t crypto_ctx;
     udp_socket_t udp_sock;
     io_config_t io_config;
-    packet_t packets[DEFAULT_BATCH_SIZE];
+    io_thread_ctx_t rx_ctx;
     int ret = 0;
 
-    LOG_INFO("Starting UDP server mode");
+    LOG_INFO("Starting UDP server mode with threads");
 
     if (!cfg->key_set) {
         LOG_ERROR("Encryption key required (--key)");
@@ -155,30 +155,30 @@ static int run_server(app_config_t *cfg) {
     LOG_INFO("UDP server listening on %s:%d",
              cfg->local_ip[0] ? cfg->local_ip : "0.0.0.0", cfg->local_port);
 
+    io_config_init(&io_config, cfg->batch_size);
+
+    memset(&rx_ctx, 0, sizeof(rx_ctx));
+    rx_ctx.tun_dev = &tun_dev;
+    rx_ctx.udp_sock = &udp_sock;
+    rx_ctx.crypto_ctx = &crypto_ctx;
+    rx_ctx.config = &io_config;
+    rx_ctx.shutdown = false;
+
+    if (pthread_create(&rx_ctx.thread, NULL, udp_rx_thread_func, &rx_ctx) != 0) {
+        LOG_ERROR("Failed to create UDP RX thread");
+        ret = -1;
+        goto cleanup_udp;
+    }
+
     while (running) {
-        int count = udp_server_recv_batch(&udp_sock, packets, cfg->batch_size, &crypto_ctx);
-
-        if (count < 0) {
-            LOG_ERROR("UDP recv error");
-            break;
-        }
-
-        for (int i = 0; i < count; i++) {
-            packet_t *pkt = &packets[i];
-            if (pkt->len > 0) {
-                ssize_t written = tun_write(&tun_dev, pkt->data, pkt->len);
-                if (written <= 0) {
-                    LOG_WARN("Failed to write to TUN");
-                }
-            }
-        }
-
-        if (count == 0) {
-            usleep(10000);
-        }
+        sleep(1);
     }
 
     LOG_INFO("Shutting down server...");
+    rx_ctx.shutdown = true;
+    pthread_join(rx_ctx.thread, NULL);
+
+cleanup_udp:
     udp_server_close(&udp_sock);
 
 cleanup_crypto:
@@ -186,6 +186,7 @@ cleanup_crypto:
 
 cleanup_tun:
     tun_close(&tun_dev);
+    io_config_free(&io_config);
 
     LOG_INFO("Server stopped");
     return ret;
@@ -195,10 +196,11 @@ static int run_client(app_config_t *cfg) {
     tun_device_t tun_dev;
     aes_gcm_context_t crypto_ctx;
     udp_socket_t udp_sock;
-    packet_t packets[DEFAULT_BATCH_SIZE];
+    io_config_t io_config;
+    io_thread_ctx_t tx_ctx;
     int ret = 0;
 
-    LOG_INFO("Starting UDP client mode");
+    LOG_INFO("Starting UDP client mode with threads");
 
     if (!cfg->key_set) {
         LOG_ERROR("Encryption key required (--key)");
@@ -240,29 +242,30 @@ static int run_client(app_config_t *cfg) {
 
     LOG_INFO("UDP client sending to %s:%d", cfg->remote_ip, cfg->remote_port);
 
+    io_config_init(&io_config, cfg->batch_size);
+
+    memset(&tx_ctx, 0, sizeof(tx_ctx));
+    tx_ctx.tun_dev = &tun_dev;
+    tx_ctx.udp_sock = &udp_sock;
+    tx_ctx.crypto_ctx = &crypto_ctx;
+    tx_ctx.config = &io_config;
+    tx_ctx.shutdown = false;
+
+    if (pthread_create(&tx_ctx.thread, NULL, udp_tx_thread_func, &tx_ctx) != 0) {
+        LOG_ERROR("Failed to create UDP TX thread");
+        ret = -1;
+        goto cleanup_udp;
+    }
+
     while (running) {
-        int count = 0;
-
-        for (size_t i = 0; i < cfg->batch_size; i++) {
-            ssize_t n = tun_read(&tun_dev, packets[i].data, sizeof(packets[i].data));
-            if (n <= 0) {
-                break;
-            }
-            packets[i].len = (size_t)n;
-            count++;
-        }
-
-        if (count > 0) {
-            int sent = udp_client_send_batch(&udp_sock, packets, count, &crypto_ctx);
-            if (sent < 0) {
-                LOG_ERROR("UDP send error");
-            }
-        } else {
-            usleep(10000);
-        }
+        sleep(1);
     }
 
     LOG_INFO("Shutting down client...");
+    tx_ctx.shutdown = true;
+    pthread_join(tx_ctx.thread, NULL);
+
+cleanup_udp:
     udp_client_close(&udp_sock);
 
 cleanup_crypto:
@@ -270,6 +273,7 @@ cleanup_crypto:
 
 cleanup_tun:
     tun_close(&tun_dev);
+    io_config_free(&io_config);
 
     LOG_INFO("Client stopped");
     return ret;
@@ -292,7 +296,7 @@ int main(int argc, char **argv) {
     signal(SIGINT, signal_handler);
     signal(SIGTERM, signal_handler);
 
-    LOG_INFO("utunnel starting in %s mode",
+    LOG_INFO("utunnel starting in %s mode (threaded)",
              config.mode == MODE_SERVER ? "server" : "client");
 
     if (config.mode == MODE_SERVER) {

@@ -29,10 +29,14 @@
 #include <pthread.h>
 #include <stddef.h>
 #include <stdbool.h>
+#include <sys/socket.h>
 
 #include "common.h"
 #include "aes-gcm.h"
 #include "tun.h"
+#include <netinet/in.h>
+
+typedef struct udp_socket udp_socket_t;
 
 /**
  * @brief Default batch size for packet processing.
@@ -105,9 +109,11 @@ typedef struct {
     pthread_t thread;              /**< Pthread handle */
     spsc_queue_t *queue;          /**< Queue for packet transfer */
     tun_device_t *tun_dev;        /**< TUN device for read/write */
+    udp_socket_t *udp_sock;        /**< UDP socket for network I/O */
     aes_gcm_context_t *crypto_ctx;/**< AES-GCM encryption context */
     io_config_t *config;         /**< Configuration (batch_size) */
     volatile bool running;        /**< Thread running state */
+    volatile bool shutdown;     /**< Shutdown flag */
 } io_thread_ctx_t;
 
 /**
@@ -258,5 +264,54 @@ int io_threads_start(io_thread_ctx_t *rx_ctx, io_thread_ctx_t *tx_ctx);
  * @return 0 on success, -1 on failure
  */
 int io_threads_stop(io_thread_ctx_t *rx_ctx, io_thread_ctx_t *tx_ctx);
+
+/**
+ * @brief UDP RX thread function (server mode).
+ *
+ * Reads packets from UDP socket, decrypts with AES-GCM,
+ * and writes to TUN device. Uses run-to-completion
+ * strategy - processes all available packets up to
+ * batch_size before waiting.
+ *
+ * @param[in] arg  Pointer to io_thread_ctx_t
+ * @return NULL
+ */
+void *udp_rx_thread_func(void *arg);
+
+/**
+ * @brief UDP TX thread function (client mode).
+ *
+ * Reads packets from TUN device, encrypts with AES-GCM,
+ * and sends to UDP socket. Uses run-to-completion
+ * strategy - processes all available packets up to
+ * batch_size before waiting.
+ *
+ * @param[in] arg  Pointer to io_thread_ctx_t
+ * @return NULL
+ */
+void *udp_tx_thread_func(void *arg);
+
+/**
+ * @brief Start UDP threading mode.
+ *
+ * Creates and starts UDP RX and TX threads.
+ *
+ * @param[in,out] rx_ctx  RX thread context
+ * @param[in,out] tx_ctx  TX thread context
+ * @return 0 on success, -1 on failure
+ */
+int udp_threads_start(io_thread_ctx_t *rx_ctx, io_thread_ctx_t *tx_ctx);
+
+/**
+ * @brief Stop UDP threads gracefully.
+ *
+ * Signals shutdown to threads, wakes threads,
+ * and joins both RX and TX threads.
+ *
+ * @param[in,out] rx_ctx  RX thread context
+ * @param[in,out] tx_ctx  TX thread context
+ * @return 0 on success, -1 on failure
+ */
+int udp_threads_stop(io_thread_ctx_t *rx_ctx, io_thread_ctx_t *tx_ctx);
 
 #endif
