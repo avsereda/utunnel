@@ -11,7 +11,7 @@ test_elf := $(DESTDIR)/test-aes-gcm
 src	:= main.c aes-gcm.c tun.c ip_parse.c threading.c udp.c
 
 #.SILENT:
-.PHONY: clean test test_ip test_udp
+.PHONY: clean test test_ip test_udp test_forward
 
 all: $(elf)
 
@@ -41,6 +41,12 @@ test_udp: $(DESTDIR)/test-udp
 
 $(DESTDIR)/test-udp: test-udp.c udp.c aes-gcm.c
 	$(CC) $(CFLAGS) test-udp.c udp.c aes-gcm.c -o $(DESTDIR)/test-udp $(LDFLAGS) $(LIBS) -lpthread
+
+test_forward: $(DESTDIR)/test-forward
+	$(DESTDIR)/test-forward
+
+$(DESTDIR)/test-forward: test-forward.c udp.c aes-gcm.c tun.c threading.c ip_parse.c
+	$(CC) $(CFLAGS) test-forward.c udp.c aes-gcm.c tun.c threading.c ip_parse.c -o $(DESTDIR)/test-forward $(LDFLAGS) $(LIBS) -lpthread
 
 $(test_elf): test-aes-gcm.c aes-gcm.c
 	$(CC) $(CFLAGS) test-aes-gcm.c aes-gcm.c -o $(test_elf) $(LDFLAGS) $(LIBS)
