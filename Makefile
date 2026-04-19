@@ -11,7 +11,7 @@ test_elf := $(DESTDIR)/test-aes-gcm
 src	:= main.c aes-gcm.c tun.c ip_parse.c
 
 #.SILENT:
-.PHONY: clean test
+.PHONY: clean test test_ip
 
 all: $(elf)
 

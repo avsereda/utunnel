@@ -65,10 +65,10 @@ bool ipv4_parse_header(const uint8_t *data, size_t len, ipv4_header_t *out)
     LOG_INFO("parsed IPv4: %u bytes, proto=%s, %u.%u.%u.%u -> %u.%u.%u.%u",
             out->total_len,
             ipv4_protocol_name(out->protocol),
-            (out->src_ip >> 0) & 0xFF, (out->src_ip >> 8) & 0xFF,
-            (out->src_ip >> 16) & 0xFF, (out->src_ip >> 24) & 0xFF,
-            (out->dst_ip >> 0) & 0xFF, (out->dst_ip >> 8) & 0xFF,
-            (out->dst_ip >> 16) & 0xFF, (out->dst_ip >> 24) & 0xFF);
+            (out->src_ip >> 24) & 0xFF, (out->src_ip >> 16) & 0xFF,
+            (out->src_ip >> 8) & 0xFF, (out->src_ip >> 0) & 0xFF,
+            (out->dst_ip >> 24) & 0xFF, (out->dst_ip >> 16) & 0xFF,
+            (out->dst_ip >> 8) & 0xFF, (out->dst_ip >> 0) & 0xFF);
 
     return true;
 }
