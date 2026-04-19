@@ -99,8 +99,23 @@ static _GCC_INLINE double _time_stamp(void)
     }                                                                                         \
   } while ( 0 );
 #else
-#define RETURN_IF_FAIL()
-#define RETURN_VAL_IF_FAIL()
+#define RETURN_IF_FAIL(exp)                                                                   \
+  do {                                                                                        \
+    if ( !(exp) ) {                                                                           \
+      return;                                                                                 \
+    }                                                                                         \
+  } while ( 0 );
+
+#define RETURN_VAL_IF_FAIL(exp, val)                                                          \
+  do {                                                                                        \
+    if ( !(exp) ) {                                                                           \
+      return (val);                                                                           \
+    }                                                                                         \
+  } while ( 0 );
+
+#define LOG_INFO(fmt, ...)
+#define LOG_WARN(fmt, ...)
+#define LOG_ERROR(fmt, ...)
 #endif
 
 #endif // COMMON_H
