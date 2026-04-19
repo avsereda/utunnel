@@ -1,3 +1,10 @@
+/**
+ * @file threading.c
+ * @brief Implementation of threading components for parallel RX/TX packet processing.
+ *
+ * @see threading.h for API documentation.
+ */
+
 #include "threading.h"
 #include <string.h>
 
@@ -150,6 +157,15 @@ void io_thread_ctx_free(io_thread_ctx_t *ctx)
     ctx->running = false;
 }
 
+/**
+ * @brief Process a batch of packets from TUN device.
+ *
+ * Reads up to batch_size packets from TUN, encrypts each,
+ * and enqueues to the SPSC queue.
+ *
+ * @param[in] ctx  Thread context with config, TUN device, and queue
+ * @return Number of packets processed
+ */
 static int process_rx_batch(io_thread_ctx_t *ctx)
 {
     packet_t pkt;
@@ -167,7 +183,7 @@ static int process_rx_batch(io_thread_ctx_t *ctx)
             uint8_t encrypted[MAX_PACKET_SIZE + 16];
             size_t out_len = 0;
             int res = aes_gcm_encrypt(ctx->crypto_ctx, pkt.data, pkt.len,
-                                  encrypted, &out_len, NULL, 0);
+                                      encrypted, &out_len, NULL, 0);
             if (res != 1) {
                 LOG_WARN("Encryption failed");
                 continue;
