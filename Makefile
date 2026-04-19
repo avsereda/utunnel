@@ -3,12 +3,12 @@ CC			:= gcc
 PKG			:= openssl
 LD_FLAGS	:= -lc
 CFLAGS 		:= -std=gnu99 -fPIC -I. -D_DEBUG -D_DEFAULT_SOURCE -I. -DALLOW_EXPERIMENTAL_API `pkg-config $(PKG) --cflags`
-LIBS 		:= `pkg-config $(PKG) --libs`
+LIBS 		:= `pkg-config $(PKG) --libs` -lpthread
 DESTDIR		:= ./build
 
 elf := $(DESTDIR)/utunnel
 test_elf := $(DESTDIR)/test-aes-gcm
-src	:= main.c aes-gcm.c tun.c ip_parse.c
+src	:= main.c aes-gcm.c tun.c ip_parse.c threading.c
 
 #.SILENT:
 .PHONY: clean test test_ip
