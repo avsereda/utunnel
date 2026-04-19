@@ -67,19 +67,19 @@ static _GCC_INLINE double _time_stamp(void)
  * placeholders for additional information. The current file name, line number,
  * and function name are automatically included in the log message.
  */
-#define LOG_INFO(exp)                                                                                           \
+#define LOG_INFO(fmt, ...)                                                                                     \
   do {                                                                                                          \
-    __log_message( " [%10.04f]: %s.%d:%s(): info: " exp,  _time_stamp(), __FILE__, __LINE__, __FUNCTION__ );    \
+    __log_message( " [%10.04f]: %s.%d:%s(): info: " fmt,  _time_stamp(), __FILE__, __LINE__, __FUNCTION__, ##__VA_ARGS__ );    \
   } while ( 0 );
 
-#define LOG_WARN(exp)                                                                                           \
+#define LOG_WARN(fmt, ...)                                                                                     \
   do {                                                                                                          \
-    __log_message( " [%10.04f]: %s.%d:%s(): warning: " exp, _time_stamp(), __FILE__, __LINE__, __FUNCTION__ );  \
+    __log_message( " [%10.04f]: %s.%d:%s(): warning: " fmt, _time_stamp(), __FILE__, __LINE__, __FUNCTION__, ##__VA_ARGS__ );  \
   } while ( 0 );
 
-#define LOG_ERROR(exp)                                                                                          \
+#define LOG_ERROR(fmt, ...)                                                                                     \
   do {                                                                                                          \
-    __log_message( " [%10.04f]: %s.%d:%s(): error: " exp, _time_stamp(), __FILE__, __LINE__, __FUNCTION__ );    \
+    __log_message( " [%10.04f]: %s.%d:%s(): error: " fmt, _time_stamp(), __FILE__, __LINE__, __FUNCTION__, ##__VA_ARGS__ );    \
   } while ( 0 );
 
 #define RETURN_IF_FAIL(exp)                                                                   \
@@ -90,7 +90,7 @@ static _GCC_INLINE double _time_stamp(void)
       return;                                                                                 \
     }                                                                                         \
   } while ( 0 );
-  
+
 #define RETURN_VAL_IF_FAIL(exp, val)                                                          \
   do {                                                                                        \
     if ( !(exp) ) {                                                                           \
