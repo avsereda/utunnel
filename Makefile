@@ -1,0 +1,29 @@
+SHELL		:= /bin/sh
+CC			:= gcc
+PKG			:= openssl
+LD_FLAGS	:= -lc
+CFLAGS 		:= -std=gnu99 -fPIC -I. -D_DEBUG -D_DEFAULT_SOURCE -I. -DALLOW_EXPERIMENTAL_API `pkg-config $(PKG) --cflags`
+LIBS 		:= `pkg-config $(PKG) --libs`
+DESTDIR		:= ./build
+
+elf := $(DESTDIR)/utunnel
+test_elf := $(DESTDIR)/test-aes-gcm
+src	:= main.c aes-gcm.c
+
+#.SILENT:
+.PHONY: clean test
+
+all: $(elf)
+
+test: $(test_elf)
+	$(test_elf)
+
+$(test_elf): test-aes-gcm.c aes-gcm.c
+	$(CC) $(CFLAGS) test-aes-gcm.c aes-gcm.c -o $(test_elf) $(LDFLAGS) $(LIBS)
+
+$(elf): $(src) $(wildcard *.h)
+	@mkdir -p $(DESTDIR)
+	$(CC) $(CFLAGS) $(src) -o $(elf) $(LDFLAGS) $(LIBS)
+
+clean:
+	rm -f $(elf)
