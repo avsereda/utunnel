@@ -21,8 +21,8 @@ test: $(test_elf)
 test_threading: $(DESTDIR)/test-threading
 	$(DESTDIR)/test-threading
 
-$(DESTDIR)/test-threading: test-threading.c threading.c tun.c aes-gcm.c
-	$(CC) $(CFLAGS) test-threading.c threading.c tun.c aes-gcm.c -o $(DESTDIR)/test-threading $(LDFLAGS) $(LIBS)
+$(DESTDIR)/test-threading: test-threading.c threading.c tun.c aes-gcm.c udp.c
+	$(CC) $(CFLAGS) test-threading.c threading.c tun.c aes-gcm.c udp.c -o $(DESTDIR)/test-threading $(LDFLAGS) $(LIBS)
 
 test_ip: $(DESTDIR)/test-ip
 	$(DESTDIR)/test-ip

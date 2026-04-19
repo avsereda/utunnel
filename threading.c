@@ -31,12 +31,10 @@ int spsc_queue_init(spsc_queue_t *queue)
     if (!queue)
         return -1;
 
-    pthread_mutex_init(&queue->lock, NULL);
-    pthread_cond_init(&queue->cond, NULL);
-    queue->batch.count = 0;
-    queue->batch.head = 0;
-    queue->batch.tail = 0;
-    queue->shutdown = false;
+    atomic_init(&queue->batch.count, 0);
+    atomic_init(&queue->batch.head, 0);
+    atomic_init(&queue->batch.tail, 0);
+    atomic_init(&queue->shutdown, false);
 
     LOG_INFO("SPSC queue initialized");
     return 0;
@@ -44,11 +42,7 @@ int spsc_queue_init(spsc_queue_t *queue)
 
 void spsc_queue_free(spsc_queue_t *queue)
 {
-    if (!queue)
-        return;
-
-    pthread_mutex_destroy(&queue->lock);
-    pthread_cond_destroy(&queue->cond);
+    (void)queue;
 }
 
 int spsc_queue_enqueue(spsc_queue_t *queue, const packet_t *pkt)
@@ -56,27 +50,18 @@ int spsc_queue_enqueue(spsc_queue_t *queue, const packet_t *pkt)
     if (!queue || !pkt)
         return -1;
 
-    pthread_mutex_lock(&queue->lock);
-
-    if (queue->shutdown) {
-        pthread_mutex_unlock(&queue->lock);
+    if (atomic_load_explicit(&queue->shutdown, memory_order_relaxed))
         return -1;
-    }
 
-    while (queue->batch.count >= SPSC_QUEUE_SIZE) {
-        pthread_cond_wait(&queue->cond, &queue->lock);
-        if (queue->shutdown) {
-            pthread_mutex_unlock(&queue->lock);
-            return -1;
-        }
-    }
+    size_t count = atomic_load_explicit(&queue->batch.count, memory_order_relaxed);
+    if (count >= SPSC_QUEUE_SIZE)
+        return -1;
 
-    queue->batch.packets[queue->batch.head] = *pkt;
-    queue->batch.head = (queue->batch.head + 1) % SPSC_QUEUE_SIZE;
-    queue->batch.count++;
-
-    pthread_cond_signal(&queue->cond);
-    pthread_mutex_unlock(&queue->lock);
+    size_t head = atomic_load_explicit(&queue->batch.head, memory_order_relaxed);
+    queue->batch.packets[head] = *pkt;
+    head = (head + 1) % SPSC_QUEUE_SIZE;
+    atomic_store_explicit(&queue->batch.head, head, memory_order_relaxed);
+    atomic_fetch_add_explicit(&queue->batch.count, 1, memory_order_release);
 
     return 0;
 }
@@ -86,23 +71,18 @@ int spsc_queue_dequeue(spsc_queue_t *queue, packet_t *pkt)
     if (!queue || !pkt)
         return -1;
 
-    pthread_mutex_lock(&queue->lock);
-
-    while (queue->batch.count == 0 && !queue->shutdown) {
-        pthread_cond_wait(&queue->cond, &queue->lock);
-    }
-
-    if (queue->batch.count == 0 && queue->shutdown) {
-        pthread_mutex_unlock(&queue->lock);
+    if (atomic_load_explicit(&queue->shutdown, memory_order_relaxed))
         return -1;
-    }
 
-    *pkt = queue->batch.packets[queue->batch.tail];
-    queue->batch.tail = (queue->batch.tail + 1) % SPSC_QUEUE_SIZE;
-    queue->batch.count--;
+    size_t count = atomic_load_explicit(&queue->batch.count, memory_order_acquire);
+    if (count == 0)
+        return -1;
 
-    pthread_cond_signal(&queue->cond);
-    pthread_mutex_unlock(&queue->lock);
+    size_t tail = atomic_load_explicit(&queue->batch.tail, memory_order_relaxed);
+    *pkt = queue->batch.packets[tail];
+    tail = (tail + 1) % SPSC_QUEUE_SIZE;
+    atomic_store_explicit(&queue->batch.tail, tail, memory_order_relaxed);
+    atomic_fetch_sub_explicit(&queue->batch.count, 1, memory_order_release);
 
     return 0;
 }
@@ -112,7 +92,7 @@ bool spsc_queue_empty(const spsc_queue_t *queue)
     if (!queue)
         return true;
 
-    return queue->batch.count == 0;
+    return atomic_load_explicit(&queue->batch.count, memory_order_acquire) == 0;
 }
 
 size_t spsc_queue_count(const spsc_queue_t *queue)
@@ -120,7 +100,7 @@ size_t spsc_queue_count(const spsc_queue_t *queue)
     if (!queue)
         return 0;
 
-    return queue->batch.count;
+    return atomic_load_explicit(&queue->batch.count, memory_order_acquire);
 }
 
 void spsc_queue_signal_shutdown(spsc_queue_t *queue)
@@ -128,10 +108,7 @@ void spsc_queue_signal_shutdown(spsc_queue_t *queue)
     if (!queue)
         return;
 
-    pthread_mutex_lock(&queue->lock);
-    queue->shutdown = true;
-    pthread_cond_broadcast(&queue->cond);
-    pthread_mutex_unlock(&queue->lock);
+    atomic_store_explicit(&queue->shutdown, true, memory_order_release);
 }
 
 int io_thread_ctx_init(io_thread_ctx_t *ctx, spsc_queue_t *queue, tun_device_t *tun_dev,
@@ -218,18 +195,11 @@ void *rx_thread_func(void *arg)
 
     LOG_INFO("RX thread started");
 
-    while (!ctx->queue->shutdown) {
+    while (!atomic_load_explicit(&ctx->queue->shutdown, memory_order_relaxed)) {
         int count = process_rx_batch(ctx);
 
         if (count == 0) {
-            pthread_mutex_lock(&ctx->queue->lock);
-            if (!ctx->queue->shutdown) {
-                struct timespec ts;
-                clock_gettime(CLOCK_REALTIME, &ts);
-                ts.tv_sec += 1;
-                pthread_cond_timedwait(&ctx->queue->cond, &ctx->queue->lock, &ts);
-            }
-            pthread_mutex_unlock(&ctx->queue->lock);
+            usleep(1000);
         }
     }
 
@@ -248,12 +218,13 @@ void *tx_thread_func(void *arg)
 
     LOG_INFO("TX thread started");
 
-    while (!ctx->queue->shutdown) {
+    while (!atomic_load_explicit(&ctx->queue->shutdown, memory_order_relaxed)) {
         packet_t pkt;
 
         if (spsc_queue_dequeue(ctx->queue, &pkt) != 0) {
-            if (ctx->queue->shutdown)
+            if (atomic_load_explicit(&ctx->queue->shutdown, memory_order_relaxed))
                 break;
+            usleep(1000);
             continue;
         }
 

@@ -27,6 +27,7 @@
 #define THREADING_H
 
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stddef.h>
 #include <stdbool.h>
 #include <sys/socket.h>
@@ -76,10 +77,10 @@ typedef struct {
  * within the SPSC queue.
  */
 typedef struct {
-    packet_t packets[SPSC_QUEUE_SIZE];  /**< Packet ring buffer */
-    size_t count;                     /**< Number of packets in buffer */
-    size_t head;                     /**< Head index for enqueue */
-    size_t tail;                     /**< Tail index for dequeue */
+    packet_t packets[SPSC_QUEUE_SIZE];       /**< Packet ring buffer */
+    _Atomic size_t count;                      /**< Number of packets in buffer (atomic) */
+    _Atomic size_t head;                     /**< Head index for enqueue (atomic) */
+    _Atomic size_t tail;                    /**< Tail index for dequeue (atomic) */
 } packet_batch_t;
 
 /**
@@ -93,10 +94,8 @@ typedef struct {
  *       (RX thread) and one consumer (TX thread).
  */
 typedef struct {
-    packet_batch_t batch;           /**< Internal packet storage */
-    pthread_mutex_t lock;           /**< Mutex for thread safety */
-    pthread_cond_t cond;           /**< Condition for blocking wait */
-    volatile bool shutdown;        /**< Shutdown flag */
+    packet_batch_t batch;              /**< Internal packet storage */
+    _Atomic bool shutdown;             /**< Shutdown flag (atomic) */
 } spsc_queue_t;
 
 /**

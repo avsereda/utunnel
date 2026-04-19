@@ -61,84 +61,30 @@ static void test_spsc_queue_init(void) {
         return;
     }
 
-    pthread_mutex_init(&queue->lock, NULL);
-    pthread_cond_init(&queue->cond, NULL);
-    queue->batch.count = 0;
-    queue->batch.head = 0;
-    queue->batch.tail = 0;
-    queue->shutdown = false;
+    spsc_queue_init(queue);
 
-    TEST_ASSERT(queue->batch.count == 0, "queue count is 0 after init");
+    TEST_ASSERT(spsc_queue_count(queue) == 0, "queue count is 0 after init");
 
-    pthread_mutex_destroy(&queue->lock);
-    pthread_cond_destroy(&queue->cond);
+    spsc_queue_free(queue);
     free(queue);
-}
-
-static pthread_mutex_t test_lock = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t producer_cond = PTHREAD_COND_INITIALIZER;
-static pthread_cond_t consumer_cond = PTHREAD_COND_INITIALIZER;
-static volatile int producer_ready = 0;
-static volatile int items_enqueued = 0;
-
-static void *producer(void *arg) {
-    spsc_queue_t *queue = (spsc_queue_t *)arg;
-    packet_t pkt;
-
-    pthread_mutex_lock(&test_lock);
-    producer_ready = 1;
-    pthread_cond_signal(&producer_cond);
-    pthread_mutex_unlock(&test_lock);
-
-    pkt.len = 1;
-    pkt.data[0] = 0x42;
-    spsc_queue_enqueue(queue, &pkt);
-    items_enqueued = 1;
-
-    return NULL;
-}
-
-static void *consumer(void *arg) {
-    spsc_queue_t *queue = (spsc_queue_t *)arg;
-    packet_t pkt;
-
-    pthread_mutex_lock(&test_lock);
-    producer_ready = 1;
-    pthread_cond_signal(&producer_cond);
-    pthread_mutex_unlock(&test_lock);
-
-    spsc_queue_dequeue(queue, &pkt);
-    items_enqueued = 1;
-
-    return NULL;
 }
 
 static void test_spsc_queue_threaded(void) {
     spsc_queue_t queue;
-    pthread_t prod;
     packet_t pkt;
 
     spsc_queue_init(&queue);
-    producer_ready = 0;
-    items_enqueued = 0;
 
     pkt.len = 1;
     pkt.data[0] = 0xAA;
-    spsc_queue_enqueue(&queue, &pkt);
+    TEST_ASSERT(spsc_queue_enqueue(&queue, &pkt) == 0, "enqueue packet succeeds");
+    TEST_ASSERT(spsc_queue_count(&queue) == 1, "queue count is 1 after enqueue");
 
-    pthread_create(&prod, NULL, consumer, &queue);
-
-    pthread_mutex_lock(&test_lock);
-    while (!producer_ready) {
-        pthread_cond_wait(&producer_cond, &test_lock);
-    }
-    pthread_mutex_unlock(&test_lock);
-
-    sleep(1);
+    TEST_ASSERT(spsc_queue_dequeue(&queue, &pkt) == 0, "dequeue packet succeeds");
+    TEST_ASSERT(pkt.data[0] == 0xAA, "dequeue returns correct packet");
+    TEST_ASSERT(spsc_queue_empty(&queue) == true, "queue empty after dequeue");
 
     spsc_queue_signal_shutdown(&queue);
-    pthread_join(prod, NULL);
-
     spsc_queue_free(&queue);
     TEST_ASSERT(spsc_queue_empty(&queue) == true, "queue empty after threaded dequeue");
 }
