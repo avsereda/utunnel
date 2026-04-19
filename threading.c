@@ -46,7 +46,6 @@ void spsc_queue_free(spsc_queue_t *queue)
     if (!queue)
         return;
 
-    pthread_cond_signal(&queue->cond);
     pthread_mutex_destroy(&queue->lock);
     pthread_cond_destroy(&queue->cond);
 }

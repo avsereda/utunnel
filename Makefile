@@ -3,7 +3,7 @@ CC			:= gcc
 PKG			:= openssl
 LD_FLAGS	:= -lc
 CFLAGS 		:= -std=gnu99 -fPIC -I. -D_DEBUG -D_DEFAULT_SOURCE -I. -DALLOW_EXPERIMENTAL_API `pkg-config $(PKG) --cflags`
-LIBS 		:= `pkg-config $(PKG) --libs` -lpthread
+LIBS 		:= `pkg-config $(PKG) --libs` -pthread
 DESTDIR		:= ./build
 
 elf := $(DESTDIR)/utunnel
@@ -17,6 +17,12 @@ all: $(elf)
 
 test: $(test_elf)
 	$(test_elf)
+
+test_threading: $(DESTDIR)/test-threading
+	$(DESTDIR)/test-threading
+
+$(DESTDIR)/test-threading: test-threading.c threading.c tun.c aes-gcm.c
+	$(CC) $(CFLAGS) test-threading.c threading.c tun.c aes-gcm.c -o $(DESTDIR)/test-threading $(LDFLAGS) $(LIBS)
 
 test_ip: $(DESTDIR)/test-ip
 	$(DESTDIR)/test-ip

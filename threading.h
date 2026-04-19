@@ -41,18 +41,8 @@
  * value is configured via CLI or config.
  */
 #define DEFAULT_BATCH_SIZE 32
-
-/**
- * @brief Maximum supported packet size.
- */
-#define MAX_PACKET_SIZE 65535
-
-/**
- * @brief SPSC queue capacity.
- *
- * Number of packet_t items the queue can hold.
- */
-#define SPSC_QUEUE_SIZE 256
+#define MAX_PACKET_SIZE 1500
+#define SPSC_QUEUE_SIZE 64
 
 /**
  * @brief IO thread configuration.
