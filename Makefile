@@ -18,6 +18,12 @@ all: $(elf)
 test: $(test_elf)
 	$(test_elf)
 
+test_tun: $(DESTDIR)/test-tun
+	$(DESTDIR)/test-tun
+
+$(DESTDIR)/test-tun: test-tun.c tun.c aes-gcm.c
+	$(CC) $(CFLAGS) test-tun.c tun.c aes-gcm.c -o $(DESTDIR)/test-tun $(LDFLAGS) $(LIBS)
+
 $(test_elf): test-aes-gcm.c aes-gcm.c
 	$(CC) $(CFLAGS) test-aes-gcm.c aes-gcm.c -o $(test_elf) $(LDFLAGS) $(LIBS)
 
