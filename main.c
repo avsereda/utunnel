@@ -164,8 +164,24 @@ static int run_server(app_config_t *cfg) {
     rx_ctx.config = &io_config;
     rx_ctx.shutdown = false;
 
+    io_thread_ctx_t tx_ctx;
+    memset(&tx_ctx, 0, sizeof(tx_ctx));
+    tx_ctx.tun_dev = &tun_dev;
+    tx_ctx.udp_sock = &udp_sock;
+    tx_ctx.crypto_ctx = &crypto_ctx;
+    tx_ctx.config = &io_config;
+    tx_ctx.shutdown = false;
+
     if (pthread_create(&rx_ctx.thread, NULL, udp_rx_thread_func, &rx_ctx) != 0) {
         LOG_ERROR("Failed to create UDP RX thread");
+        ret = -1;
+        goto cleanup_udp;
+    }
+
+    if (pthread_create(&tx_ctx.thread, NULL, udp_tx_thread_func, &tx_ctx) != 0) {
+        LOG_ERROR("Failed to create UDP TX thread");
+        rx_ctx.shutdown = true;
+        pthread_join(rx_ctx.thread, NULL);
         ret = -1;
         goto cleanup_udp;
     }
@@ -176,7 +192,9 @@ static int run_server(app_config_t *cfg) {
 
     LOG_INFO("Shutting down server...");
     rx_ctx.shutdown = true;
+    tx_ctx.shutdown = true;
     pthread_join(rx_ctx.thread, NULL);
+    pthread_join(tx_ctx.thread, NULL);
 
 cleanup_udp:
     udp_server_close(&udp_sock);
@@ -244,6 +262,14 @@ static int run_client(app_config_t *cfg) {
 
     io_config_init(&io_config, cfg->batch_size);
 
+    io_thread_ctx_t rx_ctx;
+    memset(&rx_ctx, 0, sizeof(rx_ctx));
+    rx_ctx.tun_dev = &tun_dev;
+    rx_ctx.udp_sock = &udp_sock;
+    rx_ctx.crypto_ctx = &crypto_ctx;
+    rx_ctx.config = &io_config;
+    rx_ctx.shutdown = false;
+
     memset(&tx_ctx, 0, sizeof(tx_ctx));
     tx_ctx.tun_dev = &tun_dev;
     tx_ctx.udp_sock = &udp_sock;
@@ -251,8 +277,16 @@ static int run_client(app_config_t *cfg) {
     tx_ctx.config = &io_config;
     tx_ctx.shutdown = false;
 
+    if (pthread_create(&rx_ctx.thread, NULL, udp_rx_thread_func, &rx_ctx) != 0) {
+        LOG_ERROR("Failed to create UDP RX thread");
+        ret = -1;
+        goto cleanup_udp;
+    }
+
     if (pthread_create(&tx_ctx.thread, NULL, udp_tx_thread_func, &tx_ctx) != 0) {
         LOG_ERROR("Failed to create UDP TX thread");
+        rx_ctx.shutdown = true;
+        pthread_join(rx_ctx.thread, NULL);
         ret = -1;
         goto cleanup_udp;
     }
@@ -262,7 +296,9 @@ static int run_client(app_config_t *cfg) {
     }
 
     LOG_INFO("Shutting down client...");
+    rx_ctx.shutdown = true;
     tx_ctx.shutdown = true;
+    pthread_join(rx_ctx.thread, NULL);
     pthread_join(tx_ctx.thread, NULL);
 
 cleanup_udp:

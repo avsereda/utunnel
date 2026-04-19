@@ -213,8 +213,9 @@ int aes_gcm_get_tag(aes_gcm_context_t *ctx, unsigned char *tag, size_t *tag_len)
  */
 void aes_gcm_cleanup(aes_gcm_context_t *ctx);
 
-#define AES_GCM_IV_LEN 12
-#define AES_GCM_TAG_LEN 16
+#define AES_GCM_IV_LEN 12 /**< Recommended IV length (96 bits) for AES-GCM */
+#define AES_GCM_TAG_LEN 16 /**< Default authentication tag length for AES-GCM */
+#define AES_GCM_KEY_LEN 32 /**< Required key length (256-bit) for AES-256-GCM */
 
 int aes_gcm_encrypt_packet(
     aes_gcm_context_t *ctx,
