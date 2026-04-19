@@ -20,7 +20,7 @@ static int run_ip_cmd(const char *fmt, ...)
     vsnprintf(cmd, sizeof(cmd), fmt, args);
     va_end(args);
 
-    __log_message("running: %s", cmd);
+    LOG_INFO("running: %s", cmd);
     ret = system(cmd);
     return ret;
 }
@@ -59,7 +59,7 @@ int tun_create(tun_device_t *dev, const char *name)
     strncpy(dev->name, ifr.ifr_name, IFNAMSIZ - 1);
     dev->fd = fd;
 
-    __log_message("created tun device: %s", dev->name);
+    LOG_INFO("created tun device: %s", dev->name);
     return 0;
 }
 
@@ -79,7 +79,7 @@ int tun_set_ip(tun_device_t *dev, const char *ip, const char *netmask)
         return -1;
     }
 
-    __log_message("set ip %s/%d on %s", ip, prefix, dev->name);
+    LOG_INFO("set ip %s/%d on %s", ip, prefix, dev->name);
     return 0;
 }
 
@@ -94,7 +94,7 @@ int tun_up(tun_device_t *dev)
     }
 
     dev->is_up = true;
-    __log_message("interface %s is up", dev->name);
+    LOG_INFO("interface %s is up", dev->name);
     return 0;
 }
 
@@ -156,7 +156,7 @@ void tun_close(tun_device_t *dev)
     }
 
     dev->is_up = false;
-    __log_message("closed tun device: %s", dev->name);
+    LOG_INFO("closed tun device: %s", dev->name);
 }
 
 ssize_t tun_read_encrypted(tun_device_t *dev, void *buf, size_t len, aes_gcm_context_t *ctx)
