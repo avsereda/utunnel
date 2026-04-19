@@ -132,12 +132,119 @@ static void test_wrong_tag_decryption_fails(void) {
     aes_gcm_cleanup(&ctx);
 }
 
+static void test_encrypt_decrypt_packet_basic(void) {
+    aes_gcm_context_t ctx;
+    unsigned char key[32];
+    unsigned char plaintext[] = "Packet test message";
+    unsigned char encrypted[128];
+    unsigned char decrypted[128];
+    size_t encrypted_len = 0;
+    size_t decrypted_len = 0;
+
+    for (int i = 0; i < 32; i++) key[i] = i;
+
+    TEST_ASSERT(aes_gcm_init(&ctx, 1) == 1, "init packet encryption context");
+    TEST_ASSERT(aes_gcm_set_key(&ctx, key, 32) == 1, "set key");
+    TEST_ASSERT(aes_gcm_encrypt_packet(&ctx, plaintext, strlen((char *)plaintext),
+                              encrypted, &encrypted_len) == 1, "encrypt packet");
+    TEST_ASSERT(encrypted_len == strlen((char *)plaintext) + AES_GCM_IV_LEN + AES_GCM_TAG_LEN,
+                "encrypted length correct");
+    aes_gcm_cleanup(&ctx);
+
+    TEST_ASSERT(aes_gcm_init(&ctx, 0) == 1, "init packet decryption context");
+    TEST_ASSERT(aes_gcm_set_key(&ctx, key, 32) == 1, "set decryption key");
+    TEST_ASSERT(aes_gcm_decrypt_packet(&ctx, encrypted, encrypted_len,
+                              decrypted, &decrypted_len) == 1, "decrypt packet");
+    TEST_ASSERT(decrypted_len == strlen((char *)plaintext), "decrypted length matches");
+    TEST_ASSERT(memcmp(plaintext, decrypted, decrypted_len) == 0,
+                "decrypted matches plaintext");
+    aes_gcm_cleanup(&ctx);
+}
+
+static void test_encrypt_decrypt_packet_multiple(void) {
+    aes_gcm_context_t ctx;
+    unsigned char key[32];
+    unsigned char plaintext[] = "Multiple packets test data";
+    unsigned char encrypted[3][128];
+    unsigned char decrypted[3][128];
+    size_t encrypted_lens[3] = {0, 0, 0};
+    size_t decrypted_lens[3] = {0, 0, 0};
+    int ok = 1;
+
+    for (int i = 0; i < 32; i++) key[i] = i;
+
+    TEST_ASSERT(aes_gcm_init(&ctx, 1) == 1, "init multiple packet encryption");
+    TEST_ASSERT(aes_gcm_set_key(&ctx, key, 32) == 1, "set key for multiple encryption");
+
+    for (int j = 0; j < 3; j++) {
+        ok = ok && aes_gcm_encrypt_packet(&ctx, plaintext, strlen((char *)plaintext),
+                                  encrypted[j], &encrypted_lens[j]);
+    }
+    TEST_ASSERT(ok == 1, "encrypt multiple packets");
+
+    for (int j = 0; j < 3; j++) {
+        ok = ok && (encrypted_lens[j] == strlen((char *)plaintext) + AES_GCM_IV_LEN + AES_GCM_TAG_LEN);
+    }
+    TEST_ASSERT(ok == 1, "all encrypted lengths correct");
+
+    aes_gcm_cleanup(&ctx);
+
+    TEST_ASSERT(aes_gcm_init(&ctx, 0) == 1, "init multiple packet decryption");
+    TEST_ASSERT(aes_gcm_set_key(&ctx, key, 32) == 1, "set key for multiple decryption");
+
+    for (int j = 0; j < 3; j++) {
+        ok = ok && aes_gcm_decrypt_packet(&ctx, encrypted[j], encrypted_lens[j],
+                                      decrypted[j], &decrypted_lens[j]);
+    }
+    TEST_ASSERT(ok == 1, "decrypt multiple packets");
+
+    for (int j = 0; j < 3; j++) {
+        ok = ok && (decrypted_lens[j] == strlen((char *)plaintext));
+        ok = ok && (memcmp(plaintext, decrypted[j], decrypted_lens[j]) == 0);
+    }
+    TEST_ASSERT(ok == 1, "all decrypted data matches");
+    aes_gcm_cleanup(&ctx);
+}
+
+static void test_encrypt_packet_different_ivs(void) {
+    aes_gcm_context_t ctx;
+    unsigned char key[32];
+    unsigned char plaintext[] = "IV uniqueness test";
+    unsigned char encrypted1[128];
+    unsigned char encrypted2[128];
+    size_t len1 = 0, len2 = 0;
+
+    for (int i = 0; i < 32; i++) key[i] = i;
+
+    TEST_ASSERT(aes_gcm_init(&ctx, 1) == 1, "init for IV uniqueness");
+    TEST_ASSERT(aes_gcm_set_key(&ctx, key, 32) == 1, "set key");
+
+    TEST_ASSERT(aes_gcm_encrypt_packet(&ctx, plaintext, strlen((char *)plaintext),
+                                      encrypted1, &len1) == 1, "encrypt packet 1");
+    TEST_ASSERT(aes_gcm_encrypt_packet(&ctx, plaintext, strlen((char *)plaintext),
+                                      encrypted2, &len2) == 1, "encrypt packet 2");
+
+    TEST_ASSERT(len1 == len2, "both encrypted lengths equal");
+
+    unsigned char *iv1 = encrypted1;
+    unsigned char *iv2 = encrypted2;
+    TEST_ASSERT(memcmp(iv1, iv2, AES_GCM_IV_LEN) != 0, "IVs are different");
+
+    TEST_ASSERT(memcmp(encrypted1, encrypted2, len1) != 0,
+                "encrypted outputs are different");
+
+    aes_gcm_cleanup(&ctx);
+}
+
 int main(int argc, char **argv) {
     LOG_INFO("Starting AES-GCM unit tests");
 
     test_encrypt_decrypt_basic();
     test_encrypt_decrypt_with_aad();
     test_wrong_tag_decryption_fails();
+    test_encrypt_decrypt_packet_basic();
+    test_encrypt_decrypt_packet_multiple();
+    test_encrypt_packet_different_ivs();
 
     fprintf(stderr, "Tests passed: %d\n", tests_passed);
     fprintf(stderr, "Tests failed: %d\n", tests_failed);

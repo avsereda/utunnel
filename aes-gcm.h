@@ -78,6 +78,8 @@ typedef struct aes_gcm_context aes_gcm_context_t;
  */
 struct aes_gcm_context {
     EVP_CIPHER_CTX *ctx;  ///< OpenSSL cipher context
+    unsigned char key[32]; ///< Encryption key
+    int key_len;          ///< Key length
 };
 
 /**
