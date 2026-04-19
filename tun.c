@@ -109,7 +109,7 @@ int tun_down(tun_device_t *dev)
     }
 
     dev->is_up = false;
-    __log_message("interface %s is down", dev->name);
+    LOG_INFO("interface %s is down", dev->name);
     return 0;
 }
 
