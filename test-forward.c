@@ -1,4 +1,5 @@
 #include "common.h"
+#include "test.h"
 #include "threading.h"
 #include "tun.h"
 #include "aes-gcm.h"
@@ -10,19 +11,6 @@
 #include <pthread.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
-
-static int tests_passed = 0;
-static int tests_failed = 0;
-
-#define TEST_ASSERT(cond, msg) do { \
-    if (cond) { \
-        tests_passed++; \
-        LOG_INFO("PASS: " msg); \
-    } else { \
-        tests_failed++; \
-        LOG_ERROR("FAIL: " msg); \
-    } \
-} while(0)
 
 #define SERVER_PORT 19899
 #define TEST_PAYLOAD "Hello UDP VPN!"

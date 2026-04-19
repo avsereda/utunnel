@@ -1,23 +1,11 @@
 #include "common.h"
+#include "test.h"
 #include "tun.h"
 #include "aes-gcm.h"
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
-
-static int tests_passed = 0;
-static int tests_failed = 0;
-
-#define TEST_ASSERT(cond, msg) do { \
-    if (cond) { \
-        tests_passed++; \
-        LOG_INFO("PASS: " msg); \
-    } else { \
-        tests_failed++; \
-        LOG_ERROR("FAIL: " msg); \
-    } \
-} while(0)
 
 static void test_tun_create_null_dev(void) {
     TEST_ASSERT(tun_create(NULL, "test") == -1, "tun_create returns -1 with NULL dev");

@@ -1,21 +1,9 @@
 #include "common.h"
+#include "test.h"
 #include "ip_parse.h"
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
-
-static int tests_passed = 0;
-static int tests_failed = 0;
-
-#define TEST_ASSERT(cond, msg) do { \
-    if (cond) { \
-        tests_passed++; \
-        LOG_INFO("PASS: " msg); \
-    } else { \
-        tests_failed++; \
-        LOG_ERROR("FAIL: " msg); \
-    } \
-} while(0)
 
 static void build_tcp_packet(uint8_t *buf, size_t *len,
                               uint8_t src_ip[4], uint8_t dst_ip[4],

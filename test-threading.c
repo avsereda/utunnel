@@ -3,6 +3,8 @@
  * @brief Unit tests for threading component.
  */
 
+#include "common.h"
+#include "test.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -12,20 +14,6 @@
 #include <stdint.h>
 
 #include "threading.h"
-
-static int tests_passed = 0;
-static int tests_failed = 0;
-
-#define TEST_ASSERT(cond, msg) do { \
-    if (cond) { \
-        tests_passed++; \
-        printf("PASS: " msg "\n"); \
-    } else { \
-        tests_failed++; \
-        printf("FAIL: " msg "\n"); \
-    } \
-    fflush(stdout); \
-} while(0)
 
 static void test_io_config_init(void) {
     io_config_t cfg;

@@ -1,21 +1,9 @@
 #include "common.h"
+#include "test.h"
 #include "aes-gcm.h"
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
-
-static int tests_passed = 0;
-static int tests_failed = 0;
-
-#define TEST_ASSERT(cond, msg) do { \
-    if (cond) { \
-        tests_passed++; \
-        LOG_INFO("PASS: " msg); \
-    } else { \
-        tests_failed++; \
-        LOG_ERROR("FAIL: " msg); \
-    } \
-} while(0)
 
 static void test_encrypt_decrypt_basic(void) {
     aes_gcm_context_t ctx;
